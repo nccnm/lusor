@@ -187,11 +187,6 @@ impl FilePairingStore {
         }
         Ok(self.dir.as_path())
     }
-
-    #[cfg(not(unix))]
-    fn checked_dir(&self) -> Result<&Path> {
-        self.checked_dir_portable()
-    }
 }
 
 fn record_name(udid: &str) -> Result<String> {
