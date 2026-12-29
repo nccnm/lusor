@@ -34,7 +34,7 @@ bundle_id: com.apple.Preferences
 - Privacy & Security lists each permission (Location Services, Camera, Photos and others), and each one lists the apps that asked for it.
 
 ## Passcode and payment screens
-- Face ID & Passcode always asks for the phone's passcode. Wallet & Apple Pay and Screen Time may ask too. Never type the passcode. While the passcode prompt is up, tap nothing except its own Cancel or close button, then report that the page needs the person's passcode.
+- Face ID & Passcode always asks for the phone's passcode. Wallet & Apple Pay and Screen Time may ask too.
 - Never add, remove or change a payment card.
 
 ## Before reporting

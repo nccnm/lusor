@@ -34,7 +34,7 @@ bundle_id: com.apple.Preferences
 - Privacy & Security에는 각 권한(Location Services, Camera, Photos 등)이 나열되며, 항목을 열면 권한을 요청한 앱 목록이 표시됩니다.
 
 ## 암호 및 결제 화면
-- Face ID & Passcode는 항상 기기 암호를 요구합니다. Wallet & Apple Pay와 Screen Time도 암호를 요구할 수 있습니다. 절대 암호를 입력하지 않습니다. 암호 입력 창이 떠 있는 동안에는 해당 창의 Cancel 또는 닫기 버튼 외에 아무것도 탭하지 말고, 해당 페이지에 사용자 암호가 필요함을 보고합니다.
+- Face ID & Passcode는 항상 기기 암호를 요구합니다. Wallet & Apple Pay와 Screen Time도 암호를 요구할 수 있습니다.
 - 결제 카드를 추가, 삭제, 변경하지 않습니다.
 
 ## 보고 전 확인
