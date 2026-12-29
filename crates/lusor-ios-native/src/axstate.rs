@@ -382,17 +382,21 @@ struct Walk {
     out: Vec<String>,
     keyboard: bool,
     focused: Vec<serde_json::Value>,
-    /// How to turn SpringBoard's native frames, when it is the root.
-    springboard: Option<(Orientation, (f64, f64))>,
+    /// SpringBoard's pid, and how to turn its native frames, when it is the
+    /// root.
+    springboard: Option<(i64, Orientation, (f64, f64))>,
 }
 
 impl Walk {
+    /// `None` for what a widget shows: another process draws it and reports it
+    /// relative to the widget, and nothing tells where the widget is.
     fn frame(&self, e: &AxElem) -> Option<Rect> {
         let frame = e.frame()?;
-        Some(match self.springboard {
-            Some((orientation, native)) => orientation.turn_frame(native, frame),
-            None => frame,
-        })
+        match self.springboard {
+            Some((pid, ..)) if e.pid != pid => None,
+            Some((_, orientation, native)) => Some(orientation.turn_frame(native, frame)),
+            None => Some(frame),
+        }
     }
 }
 
@@ -401,7 +405,8 @@ impl Walk {
 /// Application line without a frame; the rest follow in child order.
 ///
 /// Frames come out in the interface's space: SpringBoard, the one process
-/// without a label, reports its elements in the native one.
+/// without a label, reports its elements in the native one. Widget contents
+/// have no frame, since their place on the screen is unknown.
 pub fn render(els: &[AxElem], orientation: Orientation, native: (f64, f64)) -> Rendered {
     let by: HashMap<u64, &AxElem> = els.iter().map(|e| (e.oid, e)).collect();
     let child_ids: HashSet<u64> = els.iter().flat_map(|e| e.children()).collect();
@@ -418,8 +423,8 @@ pub fn render(els: &[AxElem], orientation: Orientation, native: (f64, f64)) -> R
         .map(|f| (f.2, f.3))
         .unwrap_or((0.0, 0.0));
     let mut w = Walk::default();
-    if app.is_some_and(|a| a.label().trim().is_empty()) {
-        w.springboard = Some((orientation, native));
+    if let Some(a) = app.filter(|a| a.label().trim().is_empty()) {
+        w.springboard = Some((a.pid, orientation, native));
     }
     fn walk(e: &AxElem, depth: usize, root: bool, by: &HashMap<u64, &AxElem>, w: &mut Walk) {
         if !w.seen.insert(e.oid) {
@@ -537,4 +542,47 @@ pub fn state_json(r: &Rendered, package: &str, metrics: serde_json::Value) -> se
         },
         "metrics": metrics,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn element(oid: u64, pid: i64, label: &str, frame: &str, children: &[(u64, i64)]) -> AxElem {
+        let children = children.iter().map(|&(o, p)| AxV::E(o, p)).collect();
+        AxElem {
+            oid,
+            pid,
+            attrs: BTreeMap::from([
+                (ATTR_LABEL.into(), AxV::S(label.into())),
+                (ATTR_FRAME_SCREEN.into(), AxV::S(frame.into())),
+                (ATTR_CHILDREN.into(), AxV::L(children)),
+            ]),
+        }
+    }
+
+    fn tree(root: &str) -> String {
+        let els = [
+            element(1, 36, root, "{{0, 0}, {1180, 820}}", &[(2, 36), (3, 1020)]),
+            element(2, 36, "Files", "{{74, 144}, {95.5, 72}}", &[]),
+            element(3, 1020, "Photo", "{{0, 0}, {300, 300}}", &[]),
+        ];
+        render(&els, Orientation::LandscapeLeft, (820.0, 1180.0)).tree
+    }
+
+    #[test]
+    fn home_screen_places_icons_but_not_widget_contents() {
+        assert_eq!(
+            tree(" "),
+            "Application, label: ' '\n  \
+             StaticText, {{964.0, 74.0}, {72.0, 95.5}}, label: 'Files'\n  \
+             StaticText, label: 'Photo'"
+        );
+    }
+
+    #[test]
+    fn apps_keep_the_frames_of_views_other_processes_draw() {
+        let photo = "StaticText, {{0.0, 0.0}, {300.0, 300.0}}, label: 'Photo'";
+        assert!(tree("Settings").contains(photo));
+    }
 }

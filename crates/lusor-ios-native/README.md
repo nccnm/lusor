@@ -42,7 +42,7 @@ session.close().await;
 
 ## Orientation
 
-Every point and frame is in points from the top left of the screen as it is turned, matching screenshots. `tap`, `swipe`, and accessibility frames convert to the device's native space internally, in all four orientations. `orientation()` and `screen_size()` report the current state, and `rotate(clockwise)` turns the interface.
+Every point and frame is in points from the top left of the screen as it is turned, matching screenshots. `tap`, `swipe`, and accessibility frames convert to the device's native space internally, in all four orientations. `orientation()` and `screen_size()` report the current state, and `rotate(clockwise)` turns the interface. What a Home Screen widget shows is listed without a frame: iOS reports it relative to the widget and does not say where the widget is.
 
 ## Unlocking
 
