@@ -1289,14 +1289,8 @@ async fn connect_wireless<S: PairingStore>(
     .await
 }
 
-/// [`connect`] over [`ConnectOptions::network`]: the tunnel, then RSD, the
-/// phone's identity, iOS and Developer Mode from the trusted RSD lockdown
-/// (no pairing: the tunnel is authenticated), then [`finish`].
-async fn connect_network<S: PairingStore>(
-    open: NetOpener,
-    opts: ConnectOptions<S>,
-) -> Result<Session> {
-    let p = &opts.progress;
+/// The connection over a network tunnel to `udid`, and what keeps it open.
+async fn network_conn(open: NetOpener, udid: Option<&str>) -> Result<(Conn, Box<dyn Any>)> {
     let net = bounded("tunnel", STEP_TIMEOUT, open()).await?;
     let NetTunnel {
         stream,
@@ -1306,8 +1300,8 @@ async fn connect_network<S: PairingStore>(
         keepalive,
     } = net;
     let adapter = idevice::tcp::adapter::Adapter::new(Box::new(stream), client_ip, server_ip);
-    let mut conn = bounded("tunnel", STEP_TIMEOUT, rsd(adapter, rsd_port)).await?;
-    if let Some(want) = opts.udid.as_deref() {
+    let conn = bounded("tunnel", STEP_TIMEOUT, rsd(adapter, rsd_port)).await?;
+    if let Some(want) = udid {
         match conn
             .1
             .properties
@@ -1324,6 +1318,41 @@ async fn connect_network<S: PairingStore>(
             None => log::warn!("RSD gave no UniqueDeviceID; identity rests on pair-verify"),
         }
     }
+    Ok((conn, keepalive))
+}
+
+/// A connection without a display session, over USB or else Wi-Fi. iOS refuses
+/// a display session while an app uses the camera or microphone.
+async fn bare_conn(udid: Option<&str>) -> Result<(Conn, Box<dyn Any>)> {
+    let dev = match pick(udid).await {
+        Ok(dev) => dev,
+        Err(e) => {
+            let udid = wireless::target(udid).await?.ok_or(e)?;
+            let target = udid.clone();
+            let open: NetOpener =
+                Box::new(move || Box::pin(async move { wireless::open(&target).await }));
+            return network_conn(open, Some(&udid)).await;
+        }
+    };
+    let bytes = DefaultPairingStore::from_env()
+        .get(&dev.udid)
+        .await?
+        .ok_or_else(|| Error::new("pairing", "no stored pairing record for the iPhone"))?;
+    let pairing = PairingFile::from_bytes(&bytes)
+        .map_err(|_| Error::new("pairing", "the stored pairing record did not parse"))?;
+    let conn = bounded("tunnel", STEP_TIMEOUT, quiet(tunnel(&dev, &pairing))).await?;
+    Ok((conn, Box::new(())))
+}
+
+/// [`connect`] over [`ConnectOptions::network`]: the tunnel, then RSD, the
+/// phone's identity, iOS and Developer Mode from the trusted RSD lockdown
+/// (no pairing: the tunnel is authenticated), then [`finish`].
+async fn connect_network<S: PairingStore>(
+    open: NetOpener,
+    opts: ConnectOptions<S>,
+) -> Result<Session> {
+    let p = &opts.progress;
+    let (mut conn, keepalive) = network_conn(open, opts.udid.as_deref()).await?;
     step(
         p,
         "tunnel",
@@ -1764,24 +1793,26 @@ pub fn check_kill_bundle_id(bundle_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Stop an app on an already paired USB phone without opening a display session.
-/// The developer services must already be available. `None` means the app was not running.
-pub async fn kill_usb_app(udid: Option<&str>, bundle_id: &str) -> Result<Option<u32>> {
+/// Stop a running app without a display session. The developer services must
+/// already be available. `None` means it was not running.
+pub async fn kill_app(udid: Option<&str>, bundle_id: &str) -> Result<Option<u32>> {
     check_kill_bundle_id(bundle_id)?;
-    let dev = pick(udid).await?;
-    let bytes = DefaultPairingStore::from_env()
-        .get(&dev.udid)
-        .await?
-        .ok_or_else(|| Error::new("pairing", "no stored pairing record for the iPhone"))?;
-    let pairing = PairingFile::from_bytes(&bytes)
-        .map_err(|_| Error::new("pairing", "the stored pairing record did not parse"))?;
-    let mut conn = bounded("tunnel", STEP_TIMEOUT, quiet(tunnel(&dev, &pairing))).await?;
+    let (mut conn, _keepalive) = bare_conn(udid).await?;
     bounded(
         "kill",
         LAUNCH_TIMEOUT,
         kill_running_app(&mut conn, bundle_id),
     )
     .await
+}
+
+/// Launch an app, or bring it to the front, without a display session. Unlike
+/// [`Session::launch_app`], this works while another app uses the camera.
+/// The developer services must already be available.
+pub async fn launch_app(udid: Option<&str>, bundle_id: &str) -> Result<u32> {
+    check_bundle_id(bundle_id)?;
+    let (mut conn, _keepalive) = bare_conn(udid).await?;
+    bounded("launch", LAUNCH_TIMEOUT, launch(&mut conn, bundle_id)).await
 }
 
 async fn process_control(

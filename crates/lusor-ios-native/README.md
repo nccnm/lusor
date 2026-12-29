@@ -93,7 +93,10 @@ cargo build --release -p lusor-ios-native --example lusor-iphone --jobs 2
 ./target/release/examples/lusor-iphone tap 200 400
 ./target/release/examples/lusor-iphone type "hello world"
 ./target/release/examples/lusor-iphone webinspector list
+./target/release/examples/lusor-iphone run "launch com.apple.camera" "wait 2000" "tap-on PhotoCapture"
 ```
+
+`run` performs several commands over one connection and stops at the first that fails. iOS refuses a new display session while an app uses the camera or microphone ("The device microphone or camera is currently in use"), so start the camera inside the `run` that needs it. `launch` and `kill` open no display session and work either way; launching another app closes the camera.
 
 Set `LUSOR_IPHONE_TRACE` to configure tracing verbosity (defaults to `warn`). Pass `--udid <UDID>` when more than one device is visible.
 
