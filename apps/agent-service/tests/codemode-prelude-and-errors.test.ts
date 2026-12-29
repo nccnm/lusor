@@ -272,10 +272,17 @@ describe("AGENT_PHONE_PRELUDE via withDeviceScriptPrelude", () => {
         await phone.press("Enter", { timeout: 1200 });
         await phone.press("Search", "e2", { timeout: 1500 });
         await phone.press("Search", { id: "com.example:id/q" }, { timeout: 1500, irreversible: true });
+        await phone.press({ key: "Enter" });
+        await phone.press({ key: "Enter", timeout: 1200 });
+        await phone.press({ key: "Enter", irreversible: true });
+        await phone.press({ key: "Search", selector: "e2", timeout: 1500 });
+        await phone.press({ key: "Search", target: { id: "com.example:id/q" } }, { timeout: 1600, irreversible: true });
         await phone.back();
         await phone.home();
         await phone.scroll("down");
         await phone.wait(500);
+        await phone.wait({ ms: 250 });
+        await phone.wait({ ms: 0 });
         await phone.wait({ text: "Loaded" }, { scroll: true, timeout: 2000 });
         await phone.wait({ id: "com.example:id/spinner" }, { state: "gone", timeout: 3000 });
         await phone.wait("e1", { state: "gone" });
@@ -319,10 +326,17 @@ describe("AGENT_PHONE_PRELUDE via withDeviceScriptPrelude", () => {
       { tool: "phone_press", args: { key: "Enter", timeout: 1200 } },
       { tool: "phone_press", args: { key: "Search", selector: { ref: "e2" }, timeout: 1500 } },
       { tool: "phone_press", args: { key: "Search", selector: { res: "com.example:id/q" }, timeout: 1500, irreversible: true } },
+      { tool: "phone_press", args: { key: "Enter" } },
+      { tool: "phone_press", args: { key: "Enter", timeout: 1200 } },
+      { tool: "phone_press", args: { key: "Enter", irreversible: true } },
+      { tool: "phone_press", args: { key: "Search", selector: { ref: "e2" }, timeout: 1500 } },
+      { tool: "phone_press", args: { key: "Search", selector: { res: "com.example:id/q" }, timeout: 1600, irreversible: true } },
       { tool: "phone_back", args: {} },
       { tool: "phone_home", args: {} },
       { tool: "phone_scroll", args: { direction: "down" } },
       { tool: "phone_wait", args: { ms: 500 } },
+      { tool: "phone_wait", args: { ms: 250 } },
+      { tool: "phone_wait", args: { ms: 0 } },
       { tool: "phone_wait", args: { selector: { text: "Loaded" }, state: "visible", scroll: true, timeout: 2000 } },
       { tool: "phone_wait", args: { selector: { res: "com.example:id/spinner" }, state: "gone", timeout: 3000 } },
       { tool: "phone_visible", args: { selector: { ref: "e1" } } },
@@ -350,6 +364,19 @@ describe("AGENT_PHONE_PRELUDE via withDeviceScriptPrelude", () => {
     await expect(
       runPreludeScript(`await phone.press("Enter", { ref: "e0", index: 0 });`),
     ).rejects.toThrow(/snapshot ref targets do not support index/);
+
+    await expect(
+      runPreludeScript(`await phone.press({ key: "Enter", selector: { ref: "e0", index: 0 } });`),
+    ).rejects.toThrow(/snapshot ref targets do not support index/);
+
+    const nonPauseWait = await runPreludeScript(`
+      await phone.wait({ ms: Number.NaN });
+      await phone.wait({ ms: 250, text: "Loaded" });
+    `);
+    expect(nonPauseWait.calls).toEqual([
+      { tool: "phone_wait", args: { selector: { ms: Number.NaN }, state: "visible" } },
+      { tool: "phone_wait", args: { selector: { ms: 250, text: "Loaded" }, state: "visible" } },
+    ]);
 
     await expect(
       runPreludeScript(`await phone.wait("e1", { state: "gone" });`, {
@@ -416,6 +443,10 @@ describe("PHONE_PRELUDE via wrapInteractCode and runInteractCode", () => {
         await phone.type({ id: "com.example:id/input" }, "hello", { timeout: 1200 });
         await phone.press("Enter", { irreversible: true });
         await phone.press("Search", "e2", { timeout: 1500 });
+        await phone.press({ key: "Enter" });
+        await phone.press({ key: "Enter", timeout: 1200, irreversible: true });
+        await phone.press({ key: "Search", selector: "e2", timeout: 1500 });
+        await phone.press({ key: "Search", target: { id: "com.example:id/q" } }, { timeout: 1600 });
         await phone.back();
         await phone.home();
         await phone.scroll("down");
@@ -426,6 +457,8 @@ describe("PHONE_PRELUDE via wrapInteractCode and runInteractCode", () => {
         await phone.open("app://settings/general", { freshLaunch: true });
         await phone.open({ action: "android.settings.WIFI_SETTINGS" });
         await phone.wait(500);
+        await phone.wait({ ms: 250 });
+        await phone.wait({ ms: 0 });
         await phone.wait({ text: "Loaded" }, { scroll: true, timeout: 2000 });
         await phone.wait("e1", { state: "gone" });
         const txt = await phone.text({ id: "com.example:id/label" });
@@ -470,6 +503,10 @@ describe("PHONE_PRELUDE via wrapInteractCode and runInteractCode", () => {
       { tool: "phone_type", args: { selector: { res: "com.example:id/input" }, text: "hello", timeout: 1200 } },
       { tool: "phone_press", args: { key: "Enter" } },
       { tool: "phone_press", args: { key: "Search", selector: { ref: "e2" }, timeout: 1500 } },
+      { tool: "phone_press", args: { key: "Enter" } },
+      { tool: "phone_press", args: { key: "Enter", timeout: 1200 } },
+      { tool: "phone_press", args: { key: "Search", selector: { ref: "e2" }, timeout: 1500 } },
+      { tool: "phone_press", args: { key: "Search", selector: { res: "com.example:id/q" }, timeout: 1600 } },
       { tool: "phone_back", args: {} },
       { tool: "phone_home", args: {} },
       { tool: "phone_swipe", args: { direction: "down" } },
@@ -480,6 +517,8 @@ describe("PHONE_PRELUDE via wrapInteractCode and runInteractCode", () => {
       { tool: "phone_open", args: { url: "app://settings/general", freshLaunch: true } },
       { tool: "phone_open", args: { action: "android.settings.WIFI_SETTINGS" } },
       { tool: "phone_wait", args: { ms: 500 } },
+      { tool: "phone_wait", args: { ms: 250 } },
+      { tool: "phone_wait", args: { ms: 0 } },
       { tool: "phone_wait", args: { selector: { text: "Loaded" }, state: "visible", scroll: true, timeout: 2000 } },
       { tool: "phone_visible", args: { selector: { ref: "e1" } } },
       { tool: "phone_text", args: { selector: { res: "com.example:id/label" } } },
@@ -495,6 +534,19 @@ describe("PHONE_PRELUDE via wrapInteractCode and runInteractCode", () => {
     await expect(
       runWrappedInteractScript(`await phone.tap({ id: "a", res: "b" });`),
     ).rejects.toThrow(/cannot specify both id and res/);
+
+    await expect(
+      runWrappedInteractScript(`await phone.press({ key: "Enter", selector: { id: "a", res: "b" } });`),
+    ).rejects.toThrow(/cannot specify both id and res/);
+
+    const nonPauseWait = await runWrappedInteractScript(`
+      await phone.wait({ ms: Number.NaN });
+      await phone.wait({ ms: 250, text: "Loaded" });
+    `);
+    expect(nonPauseWait.calls).toEqual([
+      { tool: "phone_wait", args: { selector: { ms: Number.NaN }, state: "visible" } },
+      { tool: "phone_wait", args: { selector: { ms: 250, text: "Loaded" }, state: "visible" } },
+    ]);
 
     await expect(
       runWrappedInteractScript(`await phone.scroll("down", { behavior: "smooth" });`),
@@ -552,6 +604,9 @@ describe("PHONE_PRELUDE via wrapInteractCode and runInteractCode", () => {
           await phone.open("com.android.settings");
           await phone.open({ app: "com.android.settings", freshLaunch: true });
           await phone.open("app://settings/general", { freshLaunch: true });
+          await phone.press({ key: "Enter", timeout: 1200 });
+          await phone.press({ key: "Search", target: "e2" });
+          await phone.wait({ ms: 250 });
           await phone.home();
           const shot = await phone.screenshot();
           const clip = await phone.clipboard.get();
@@ -576,6 +631,9 @@ describe("PHONE_PRELUDE via wrapInteractCode and runInteractCode", () => {
         { name: "phone_open", args: { app: "com.android.settings", path: [] } },
         { name: "phone_open", args: { app: "com.android.settings", path: [], freshLaunch: true } },
         { name: "phone_open", args: { app: "settings", path: ["general"], freshLaunch: true } },
+        { name: "phone_press", args: { key: "Enter", timeout: 1200 } },
+        { name: "phone_press", args: { key: "Search", selector: { ref: "e2" } } },
+        { name: "phone_wait", args: { ms: 250 } },
         { name: "phone_home", args: {} },
         { name: "phone_screenshot", args: {} },
         { name: "phone_clipboard_get", args: {} },

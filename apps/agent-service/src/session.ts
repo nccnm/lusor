@@ -795,6 +795,7 @@ async function constructSession(
     const appSkillPaths = appSkills.map((skill) => skill.filePath);
 
     sessionEnv.MOBILE_USE_READ_ROOTS = JSON.stringify(appSkills.map((skill) => skill.readRoot));
+    sessionEnv.MOBILE_USE_APP_SKILL_FILES = JSON.stringify(appSkillPaths);
 
     const resourceLoader = new DefaultResourceLoader({
       cwd: process.cwd(),

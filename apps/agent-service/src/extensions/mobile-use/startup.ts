@@ -4,6 +4,7 @@ import { deviceLockStateFromDetails, startupLockDecision, SYSTEM_UI } from "../.
 import {
   DEVICE_SNAPSHOT_TOOL, callerInstructions, callerPromptValues, workspaceOwn, isRoutedTurnTool,
 } from "./prompt.js";
+import { appSkillPreloadForTurn, loadAppSkillCatalog, type AppSkill } from "./app-skill-preload.js";
 import type { MobileSession } from "./session.js";
 
 export interface ReplayCaptureReservation {
@@ -22,6 +23,8 @@ export function registerStartup(mobile: MobileSession) {
   } = mobile;
 
   const INITIAL_SCREEN_WAIT_MS = 2_500;
+  let appSkillCatalog: AppSkill[] | null = null;
+  const appSkills = () => (appSkillCatalog ??= loadAppSkillCatalog(env("MOBILE_USE_APP_SKILL_FILES"), config.platform));
   const activeScreenReadTool = (): string | undefined => {
     const name = DEVICE_SNAPSHOT_TOOL;
     return pi.getActiveTools().includes(name) ? name : undefined;
@@ -161,12 +164,24 @@ export function registerStartup(mobile: MobileSession) {
       mobile.typedTaskUi = parseUi(text) ?? mobile.typedTaskUi;
       if (mobile.questionGuard?.applies) mobile.questionGuard.observe({ name, args: {} }, text, mobile.questionGuard.screen);
     } catch {}
+    let appName: string | null = null;
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (parsed && typeof parsed === "object" && "app" in parsed && typeof parsed.app === "string") {
+        appName = parsed.app;
+      }
+    } catch {}
+    const skillText = appSkillPreloadForTurn(appSkills(), {
+      appId: mobile.currentScreen?.app ?? null,
+      appName,
+      task: config.task ?? null,
+    });
     const clock = deviceClock.value ? deviceClock.takeLine(mobile.judgeTask) : undefined;
     console.info(`[mobile-use] initial screen in the first request ms=${Date.now() - startedAt}`);
     return {
       message: {
         customType: "lusor-initial-screen",
-        content: `${clock ? `${clock}\n` : ""}${name}() was called for you as the task started (protocol step 3); its result, the current screen:\n${text}`,
+        content: `${clock ? `${clock}\n` : ""}${name}() was called for you as the task started (protocol step 3); its result, the current screen:\n${text}${skillText}`,
         display: false,
       },
     };

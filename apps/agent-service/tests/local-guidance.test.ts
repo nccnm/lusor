@@ -130,6 +130,14 @@ describe("assembleSystemPrompt with default local guidance", () => {
       warn.mockRestore();
     }
   });
+
+  test("tells the model a preloaded app skill needs no read call, while other skills still load with read", () => {
+    const dir = defaultLocalGuidanceDir({});
+    const prompt = assembleSystemPrompt(makePromptConfig({ platform: "ios", skills_dir: dir! }));
+    expect(prompt).toContain("APP SKILL ALREADY LOADED");
+    expect(prompt).toContain("use it without calling read for that skill again");
+    expect(prompt).toContain("otherwise load its exact <location> with read({path})");
+  });
 });
 
 describe("runLocal default skills_dir", () => {

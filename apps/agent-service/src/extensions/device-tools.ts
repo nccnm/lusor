@@ -42,6 +42,10 @@ const DEVICE_ACTION_WAIT_MS = 5_000;
 const DEVICE_WAIT_POLL_MS = 700;
 /** How long a target may be missing before one request asks the checker what to tap next. */
 const DEVICE_HINT_MS = 2_000;
+const GOTO_CANDIDATE_ROWS_MAX = 12;
+const GOTO_SCROLL_BUDGET_MAX_MS = 3_000;
+const GOTO_SCROLL_BUDGET_MIN_MS = 1_200;
+const GOTO_SCROLL_DEADLINE_MARGIN_MS = 700;
 const DEVICE_HINT_MIN = JEV_YES;
 /** A scored candidate is tapped only as a clear winner: at least DEVICE_SCORE_MIN, and every other at most a third of it. */
 const DEVICE_SCORE_MIN = 0.4;
@@ -1580,6 +1584,27 @@ function screenKey(read: DeviceRead): string {
 }
 
 /**
+ * Navigation row labels a failed goto can offer as candidates. Only labels goto
+ * could itself tap count: no title, back button, switch, or ambiguous name.
+ */
+export function gotoCandidateRows(read: DeviceRead, size: { width: number; height: number }): string[] {
+  const title = readTitle(read);
+  const rows: string[] = [];
+  for (const el of read.els) {
+    const label = (el.label || (el.desc !== el.ident ? el.desc : "") || "").trim();
+    if (!label || label === title || el.ident === "BackButton" || rows.includes(label)) continue;
+    if (label.length > 48) continue;
+    const matches = routeMatches(read.els, label, size, title);
+    if (matches.length !== 1) continue;
+    const match = matches[0];
+    if (!match || gotoRefusal(label, match, read.els, read.text) !== null) continue;
+    rows.push(label);
+    if (rows.length >= GOTO_CANDIDATE_ROWS_MAX) break;
+  }
+  return rows;
+}
+
+/**
  * Whether two listings are the same picture for a list walk: the same title, and 90% of their words shared. OCR never draws a page
  * identically twice and nudges its boxes on every frame, so only the words are compared.
  */
@@ -1956,6 +1981,11 @@ const phone = (() => {
   const timeout = (o) => (o && o.timeout !== undefined ? { timeout: o.timeout } : {});
   const irreversible = (o) => (o && o.irreversible === true ? { irreversible: true } : {});
   const done = async (p) => { await p; };
+  const pauseMs = (o) => {
+    if (typeof o === "number") return o;
+    if (o && typeof o === "object" && !Array.isArray(o) && Object.keys(o).length === 1 && typeof o.ms === "number") return o.ms;
+    return null;
+  };
   const asTarget = (t) => {
     if (typeof t === "string") return { ref: t };
     if (t && typeof t === "object" && !Array.isArray(t)) {
@@ -2054,6 +2084,16 @@ const phone = (() => {
     longTap: (target, o) => done(tools.phone_longTap({ selector: asTarget(target), ...(o && o.duration !== undefined ? { duration: o.duration } : {}), ...timeout(o) })),
     type: (target, text, o) => done(tools.phone_type({ selector: asTarget(target), text: String(text), ...timeout(o) })),
     press: (key, targetOrOpts, o) => {
+      if (key && typeof key === "object" && !Array.isArray(key) && typeof key.key === "string") {
+        const selector = key.selector !== undefined ? key.selector : key.target !== undefined ? key.target : undefined;
+        return done(tools.phone_press({
+          key: String(key.key),
+          ...(selector !== undefined ? { selector: asTarget(selector) } : {}),
+          ...timeout(key), ...irreversible(key),
+          ...(targetOrOpts && typeof targetOrOpts === "object" ? { ...timeout(targetOrOpts), ...irreversible(targetOrOpts) } : {}),
+          ...timeout(o), ...irreversible(o),
+        }));
+      }
       if (targetOrOpts === undefined) {
         return done(tools.phone_press({ key: String(key), ...timeout(o), ...irreversible(o) }));
       }
@@ -2073,8 +2113,9 @@ const phone = (() => {
     swipe,
     open,
     wait: async (msOrTarget, o) => {
-      if (typeof msOrTarget === "number") {
-        await tools.phone_wait({ ms: msOrTarget });
+      const pause = pauseMs(msOrTarget);
+      if (pause !== null && Number.isFinite(pause)) {
+        await tools.phone_wait({ ms: pause });
         return;
       }
       const selector = asTarget(msOrTarget);
@@ -3475,13 +3516,29 @@ export class DeviceRun {
     const find = AbortSignal.any([sig, deadline]);
     let scrolls = 0, noul: number | null = null, found: { el: DeviceElement; read: DeviceRead; at: { x: number; y: number } } | null = null;
     let matched = false, polling = false;
+    const candidateRows: string[] = [];
+    const noteCandidates = (read: DeviceRead) => {
+      if (candidateRows.length >= GOTO_CANDIDATE_ROWS_MAX) return;
+      for (const row of gotoCandidateRows(read, this.hooks.size())) {
+        if (!candidateRows.includes(row)) candidateRows.push(row);
+        if (candidateRows.length >= GOTO_CANDIDATE_ROWS_MAX) break;
+      }
+    };
+    const candidates = () => candidateRows.length
+      ? ` Navigation rows on this screen: ${candidateRows.map((row) => JSON.stringify(row)).join(", ")}. Row names can differ by app or OS version; use one of these names.`
+      : "";
     const probe: { failed?: string } = {};
     try {
       let scrolled = false, fresh = false;
+      let previousKey: string | null = null;
       while (!found) {
         const cur = this.currentOf("tree");
         const read = !fresh && cur && this.lastRead !== null ? { els: cur, text: this.lastRead } : await this.readScreen(ctx, find, true);
         fresh = true;
+        noteCandidates(read);
+        const readKey = screenKey(read);
+        const stable = previousKey !== null && readKey === previousKey;
+        previousKey = readKey;
         const matches = routeMatches(read.els, name, this.hooks.size(), readTitle(read));
         if (matches.length > 0) matched = true;
         if (matches.length > 1) {
@@ -3498,9 +3555,13 @@ export class DeviceRun {
         }
         const H = this.hooks.size().height;
         const offScreen = !!el && H > 0 && (el.frame[1] + el.frame[3] / 2 < 0 || el.frame[1] + el.frame[3] / 2 > H);
-        if (!scrolled && (offScreen || this.now() - t0 >= DEVICE_HINT_MS)) {
+        if (!scrolled && (offScreen || stable || this.now() - t0 >= DEVICE_HINT_MS)) {
           scrolled = true;
-          const sc = await this.scrollFor(sel, find, ctx, el, Infinity, probe);
+          const elapsed = this.now() - t0;
+          const scrollCap = Math.max(GOTO_SCROLL_BUDGET_MAX_MS, Math.floor(timeout * 0.6));
+          const scrollBudget = Math.max(GOTO_SCROLL_BUDGET_MIN_MS,
+            Math.min(scrollCap, timeout - elapsed - GOTO_SCROLL_DEADLINE_MARGIN_MS));
+          const sc = await this.scrollFor(sel, find, ctx, el, this.now() + scrollBudget, probe);
           scrolls = sc.scrolls;
           if (sc.res.why === "found") {
             delete probe.failed;
@@ -3518,7 +3579,7 @@ export class DeviceRun {
       if (deadline.aborted) {
         if (probe.failed === undefined) {
           if (seen && !matched && polling) seen.missing = true;
-          throw fail("TimeoutError", `not found within ${timeout} ms; nothing was tapped`, { noul, scrolls });
+          throw fail("TimeoutError", `not found within ${timeout} ms; nothing was tapped${candidates()}`, { noul, scrolls });
         }
       } else throw e;
     }
@@ -3533,7 +3594,9 @@ export class DeviceRun {
         hint = h && "next" in h ? h : null;
       } catch { if (sig.aborted) throw this.stopped("goto"); }
       if (seen && !matched) seen.missing = true;
-      throw fail("NotFoundError", hint ? `${hint.error}. Tap that first, then go on from there.` : `not on this screen${walkedNote(scrolls)}; nothing was tapped`,
+      throw fail("NotFoundError", hint
+        ? `${hint.error}. Tap that first, then go on from there.${candidates()}`
+        : `not on this screen${walkedNote(scrolls)}; nothing was tapped.${candidates()}`,
         { noul, scrolls, next: hint?.next });
     }
     const before = screenKey(found.read);

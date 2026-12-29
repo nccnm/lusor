@@ -101,6 +101,16 @@ const PHONE_PRELUDE = `const phone = (() => {
     longTap: (target, o) => done(tools.phone_longTap({ selector: asTarget(target), ...(o && o.duration !== undefined ? { duration: o.duration } : {}), ...timeout(o) })),
     type: (target, text, o) => done(tools.phone_type({ selector: asTarget(target), text: String(text), ...timeout(o) })),
     press: (key, targetOrOpts, o) => {
+      if (key && typeof key === "object" && !Array.isArray(key) && typeof key.key === "string") {
+        const selector = key.selector !== undefined ? key.selector : key.target !== undefined ? key.target : undefined;
+        return done(tools.phone_press({
+          key: String(key.key),
+          ...(selector !== undefined ? { selector: asTarget(selector) } : {}),
+          ...timeout(key),
+          ...(targetOrOpts && typeof targetOrOpts === "object" ? timeout(targetOrOpts) : {}),
+          ...timeout(o),
+        }));
+      }
       if (targetOrOpts === undefined) {
         return done(tools.phone_press({ key: String(key), ...timeout(o) }));
       }
@@ -138,8 +148,11 @@ const PHONE_PRELUDE = `const phone = (() => {
       }));
     },
     wait: async (msOrTarget, o) => {
-      if (typeof msOrTarget === "number") {
-        await tools.phone_wait({ ms: msOrTarget });
+      const pause = typeof msOrTarget === "number" ? msOrTarget
+        : (msOrTarget && typeof msOrTarget === "object" && !Array.isArray(msOrTarget) &&
+            Object.keys(msOrTarget).length === 1 && typeof msOrTarget.ms === "number" ? msOrTarget.ms : null);
+      if (pause !== null && Number.isFinite(pause)) {
+        await tools.phone_wait({ ms: pause });
         return;
       }
       const selector = asTarget(msOrTarget);

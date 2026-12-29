@@ -52,6 +52,8 @@
 static NSString *const LusorSpringboardBundleIdentifier = @"com.apple.springboard";
 /// typeText chunk size (ios-portal parity: long payloads are typed in slices).
 static const NSUInteger LusorTypeChunkSize = 100;
+/// Upper bound on per-request `typing_speed` in characters per second.
+static const NSUInteger LusorMaxTypingSpeed = 2000;
 /// The fewest characters one wrapped line of a text view holds;
 /// the most Down Arrow presses one append sends (each is a full XCTest round
 /// trip, ~0.42 s on the simulator, so 12 cost ~5 s; the client keeps the
@@ -624,6 +626,8 @@ static const double LusorSwipeCatchHoldDefaultMs = 150.;
   NSString *rect = [self optionalStringParam:@[@"rect"] from:request.arguments];
   BOOL clear = [self optionalBoolParam:@[@"clear"] from:request.arguments defaultValue:NO];
   BOOL reuseFocus = [self reuseFocusRequested:request];
+  NSUInteger typingSpeed = [self optionalTypingSpeedFrom:request.arguments
+                                            defaultValue:FBConfiguration.sharedInstance.maxTypingFrequency];
 
   if (![LusorDenylistFFI validateVerb:@"type" error:&error]
       || ![LusorDenylistFFI validateText:text error:&error]) {
@@ -715,6 +719,7 @@ static const double LusorSwipeCatchHoldDefaultMs = 150.;
     // CJK / combined marks never split mid-sequence.
     NSRange chunk = [text rangeOfComposedCharacterSequencesForRange:NSMakeRange(offset, chunkLength)];
     BOOL typed = [self typeText:[text substringWithRange:chunk]
+                      frequency:typingSpeed
                         timings:timings
                           stage:@"type"
                           error:&error];
@@ -1876,8 +1881,21 @@ typedef NS_ENUM(NSInteger, LusorCaretCheck) {
            stage:(NSString *)stageName
            error:(NSError **)error
 {
+  return [self typeText:text
+              frequency:FBConfiguration.sharedInstance.maxTypingFrequency
+                timings:timings
+                  stage:stageName
+                  error:error];
+}
+
++ (BOOL)typeText:(NSString *)text
+       frequency:(NSUInteger)frequency
+         timings:(LusorStageTimings *)timings
+           stage:(NSString *)stageName
+           error:(NSError **)error
+{
   CFTimeInterval stage = CACurrentMediaTime();
-  BOOL typed = [self typeIntoFocusedField:text error:error];
+  BOOL typed = [self typeIntoFocusedField:text frequency:frequency error:error];
   [timings record:stageName since:stage];
   if (!typed) {
     [self invalidateKeyboardFocusProof];
@@ -1919,9 +1937,11 @@ typedef NS_ENUM(NSInteger, LusorCaretCheck) {
 /// Type into the focused field as one synthesized text event, sent through
 /// the same testmanagerd channel as our taps. It does not drive the on-screen
 /// keyboard's keys, so it types whichever keyboard is selected.
-+ (BOOL)typeIntoFocusedField:(NSString *)text error:(NSError **)error
++ (BOOL)typeIntoFocusedField:(NSString *)text
+                   frequency:(NSUInteger)frequency
+                       error:(NSError **)error
 {
-  return FBTypeText(text, FBConfiguration.sharedInstance.maxTypingFrequency, error);
+  return FBTypeText(text, frequency, error);
 }
 
 + (NSString *)runnerInstanceId
@@ -4524,6 +4544,33 @@ static NSUInteger LusorDragRowIntoView(XCUIApplication *app, LusorRowIdentity *i
     id value = arguments[name];
     if ([value isKindOfClass:NSNumber.class]) {
       return [value unsignedIntegerValue];
+    }
+  }
+  return defaultValue;
+}
+
++ (NSUInteger)optionalTypingSpeedFrom:(NSDictionary *)arguments
+                         defaultValue:(NSUInteger)defaultValue
+{
+  if (![arguments isKindOfClass:NSDictionary.class]) {
+    return defaultValue;
+  }
+  for (NSString *name in @[@"typing_speed", @"typingSpeed"]) {
+    id value = arguments[name];
+    if (![value isKindOfClass:NSNumber.class]
+        || CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID()) {
+      continue;
+    }
+    double raw = [value doubleValue];
+    if (!isfinite(raw) || raw < 1.0 || floor(raw) != raw) {
+      continue;
+    }
+    if (raw >= (double)LusorMaxTypingSpeed) {
+      return LusorMaxTypingSpeed;
+    }
+    NSInteger parsed = [value integerValue];
+    if (parsed > 0) {
+      return MIN((NSUInteger)parsed, LusorMaxTypingSpeed);
     }
   }
   return defaultValue;

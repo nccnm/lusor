@@ -81,6 +81,8 @@ npx lusor-ai run "Text Anna I'm on my way" --skill ./google-messages
 
 A wrong path, a `SKILL.md` that cannot be loaded, or a skill for another platform stops the command with exit code 2 before the run starts.
 
+When a local `run` starts, the runner reads the initial screen before the first model request. If the task or foreground app matches an installed app skill by `bundle_id` or `app_package`, app display name, or a skill keyword in the task, the runner includes that skill's `SKILL.md` with the initial screen under `APP SKILL ALREADY LOADED`, so the model does not need a separate `read` turn for it. When the task explicitly names a different app than the foreground app, the task-named app skill takes precedence over a stale foreground app.
+
 Leave out `--device` when only one phone is connected. Always inspect the returned snapshot elements before tapping a ref so you do not act on an unintended control on another phone, and end the interact session with `--stop` when done.
 
 ## Local iPhone setup (`--wda-url`)
@@ -104,6 +106,10 @@ Local iPhone commands talk to the Lusor WebDriverAgent runner in `apps/ios-wda` 
     When neither `--wda-url` nor `LUSOR_WDA_URL` is set, local commands still probe `http://127.0.0.1:8100`. For iPhone `--record` and `--formats video` over `iproxy`, also forward ports `9300`, `9301`, and `9302` in separate terminals. See [Local recordings](/agents/recordings-and-replay#local-recordings-npx-lusor-ai---record).
   </Step>
 </Steps>
+
+### iOS typing speed
+
+Local iPhone text input uses fast synthesized typing at `700` characters per second by default. Set `LUSOR_IOS_TYPING_SPEED` to a positive integer to override the rate, clamped to `1..=2000` characters per second. Set `LUSOR_IOS_TYPING_SPEED` to `0`, `false`, or `off` to restore the WebDriverAgent default of `60` characters per second. Secret inputs always keep the default cadence, and older WDA runners ignore the `typing_speed` field safely.
 
 ## Commands and local vs cloud support
 

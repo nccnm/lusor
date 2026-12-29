@@ -62,6 +62,8 @@ const LIST_VELOCITY_MIN = 300;
 const LIST_VELOCITY_MAX = 4000;
 const LIST_MAX_HOLD_MS = 950;
 const LONG_PRESS_DEFAULT_MS = 1000;
+const IOS_TYPING_SPEED_DEFAULT = 700;
+const IOS_TYPING_SPEED_MAX = 2000;
 const ERROR_TEXT_MAX = 200;
 const RUNNER_INSTANCE_HEADER = "lusor-runner-instance";
 
@@ -260,6 +262,15 @@ function dragBody(p: Params): Body {
 
 const nonEmpty = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 
+function iosTypingSpeed(): number | undefined {
+  const raw = process.env.LUSOR_IOS_TYPING_SPEED?.trim();
+  if (raw === undefined || raw === "") return IOS_TYPING_SPEED_DEFAULT;
+  if (["0", "false", "off"].includes(raw.toLowerCase())) return undefined;
+  if (!/^\d+$/.test(raw)) return IOS_TYPING_SPEED_DEFAULT;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.min(n, IOS_TYPING_SPEED_MAX) : IOS_TYPING_SPEED_DEFAULT;
+}
+
 function typeBody(verb: string, p: Params, requestSessionId: string | undefined): { path: string; body: Body } {
   if (typeof p.text !== "string") throw missing("text");
   const base = { rect: explicitRect(p) ?? "", text: p.text, clear: p.clear === true };
@@ -269,7 +280,12 @@ function typeBody(verb: string, p: Params, requestSessionId: string | undefined)
     const expect = typeof p.expect_bundle_id === "string" && p.expect_bundle_id !== "" ? { expect_bundle_id: p.expect_bundle_id } : {};
     return { path: "/inputs/secret", body: { ...base, ...expect, session_id: sessionId } };
   }
-  return { path: "/inputs/type", body: base };
+  const rawSpeed = finite(p.typing_speed) ? p.typing_speed : iosTypingSpeed();
+  const typingSpeed = rawSpeed !== undefined ? Math.min(Math.trunc(rawSpeed), IOS_TYPING_SPEED_MAX) : undefined;
+  return {
+    path: "/inputs/type",
+    body: typingSpeed !== undefined && typingSpeed > 0 ? { ...base, typing_speed: typingSpeed } : base,
+  };
 }
 
 function listRowsBody(p: Params): Body {

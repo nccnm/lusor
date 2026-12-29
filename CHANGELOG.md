@@ -4,6 +4,24 @@ Full release notes are on [GitHub Releases](https://github.com/lusor-ai/lusor/re
 The SDK keeps its own changelog in [`packages/sdk/CHANGELOG.md`](packages/sdk/CHANGELOG.md),
 with the same versions as [`@lusor/sdk`](https://www.npmjs.com/package/@lusor/sdk) on npm.
 
+## 0.7.18 (2026-12-29)
+
+### Added
+
+- **Fast synthesized iOS typing (`apps/ios-wda`, `packages/local`, `docs/`).** Added an optional `typing_speed` parameter on `POST /inputs/type` in WebDriverAgent (clamped to `1..=2000` characters per second, passed directly to `FBTypeText` without mutating global runner settings) and wired `WdaDriver` to send `700` characters per second by default with `LUSOR_IOS_TYPING_SPEED` override and `0`/`false`/`off` opt-out. `/inputs/secret` stays at the default 60 characters per second cadence, and older WDA runners ignore `typing_speed`. Documented the setting in English and Korean local CLI docs. [#174](https://github.com/lusor-ai/lusor/pull/174) by [@leonhelfinger](https://github.com/leonhelfinger).
+- **Host-side app skill preload on initial screen (`apps/agent-service`, `docs/`).** Preloaded the matching installed `SKILL.md` into the initial screen payload under `APP SKILL ALREADY LOADED` by bundle ID, package name, app display name, or task keywords (including 2-character non-ASCII keywords), preferring an explicit task-named app over a stale foreground app. Documented the behavior in English and Korean local CLI docs. [#174](https://github.com/lusor-ai/lusor/pull/174) by [@leonhelfinger](https://github.com/leonhelfinger).
+
+### Fixed
+
+- **Faster `phone_goto` navigation and clearer missing-row diagnostics (`apps/agent-service`, `skills/settings`).** Stopped `phone_goto` settle polling as soon as the next route target appears, bounded vertical scroll searches, listed visible navigation candidate rows when a target row is missing, and updated `skills/settings/SKILL.md` with iOS Appearance and tree-only `phone_goto` guidance. [#174](https://github.com/lusor-ai/lusor/pull/174) by [@leonhelfinger](https://github.com/leonhelfinger).
+- **Object-argument compatibility for `phone.wait` and `phone.press` (`apps/agent-service`).** Accepted `{ ms }` on `phone.wait` and `{ key, ... }` on `phone.press` in code-mode scripts alongside existing positional signatures. [#174](https://github.com/lusor-ai/lusor/pull/174) by [@leonhelfinger](https://github.com/leonhelfinger).
+
+## 0.7.17 (2026-12-29)
+
+### Added
+
+- **Google Maps Android directions guide (`skills/google-maps`).** Added `skills/google-maps/references/android-directions.md` and linked it from `skills/google-maps/SKILL.md` to cover directions links, saved route options, transit trip checks, and multi-stop routes on Android, backed by a real-phone Android verification run. [#173](https://github.com/lusor-ai/lusor/pull/173) by [@Moinvyrn](https://github.com/Moinvyrn).
+
 ## 0.7.16 (2026-12-28)
 
 ### Fixed

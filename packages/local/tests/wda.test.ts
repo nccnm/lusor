@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,9 +13,16 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 let sent: Sent[] = [];
 let routes: Record<string, Route> = {};
+let savedTypingSpeed: string | undefined;
 beforeEach(() => {
   sent = [];
   routes = {};
+  savedTypingSpeed = process.env.LUSOR_IOS_TYPING_SPEED;
+  delete process.env.LUSOR_IOS_TYPING_SPEED;
+});
+afterEach(() => {
+  if (savedTypingSpeed === undefined) delete process.env.LUSOR_IOS_TYPING_SPEED;
+  else process.env.LUSOR_IOS_TYPING_SPEED = savedTypingSpeed;
 });
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -100,10 +107,56 @@ describe("WdaDriver inputs", () => {
     await send("type_secret", { text: "hunter2" });
     await driver.dispatch({ verb: "type", params: { text: "pin", secret: true, session_id: " s2 " } });
     expect(sent.map((s) => [s.path, s.body])).toEqual([
-      ["/inputs/type", { rect: "{{10,20},{100,40}}", text: "hello", clear: true }],
+      ["/inputs/type", { rect: "{{10,20},{100,40}}", text: "hello", clear: true, typing_speed: 700 }],
       ["/inputs/secret", { rect: "", text: "open sesame", clear: false, expect_bundle_id: "com.example.app", session_id: "s1" }],
       ["/inputs/secret", { rect: "", text: "hunter2", clear: false, session_id: "s1" }],
       ["/inputs/secret", { rect: "", text: "pin", clear: false, session_id: "s2" }],
+    ]);
+  });
+
+  test("honours explicit typing_speed, clamps above 2000, and omits on 0 or secrets", async () => {
+    await send("type", { text: "a", typing_speed: 300 });
+    await send("type", { text: "b", typing_speed: 5000 });
+    await send("type", { text: "c", typing_speed: 0 });
+    await send("type", { text: "s1", secret: true, typing_speed: 300 });
+    await send("type_secret", { text: "s2", typing_speed: 300 });
+    expect(sent.map((s) => [s.path, s.body])).toEqual([
+      ["/inputs/type", { rect: "", text: "a", clear: false, typing_speed: 300 }],
+      ["/inputs/type", { rect: "", text: "b", clear: false, typing_speed: 2000 }],
+      ["/inputs/type", { rect: "", text: "c", clear: false }],
+      ["/inputs/secret", { rect: "", text: "s1", clear: false, session_id: "s1" }],
+      ["/inputs/secret", { rect: "", text: "s2", clear: false, session_id: "s1" }],
+    ]);
+  });
+
+  test("reads LUSOR_IOS_TYPING_SPEED env overrides with clamping and fallback", async () => {
+    const prev = process.env.LUSOR_IOS_TYPING_SPEED;
+    try {
+      for (const offValue of ["off", "0", "FALSE"]) {
+        process.env.LUSOR_IOS_TYPING_SPEED = offValue;
+        await send("type", { text: offValue });
+      }
+      process.env.LUSOR_IOS_TYPING_SPEED = "450";
+      await send("type", { text: "custom" });
+      process.env.LUSOR_IOS_TYPING_SPEED = "5000";
+      await send("type", { text: "clamped" });
+      for (const invalidValue of ["bogus", "-10", "300ms"]) {
+        process.env.LUSOR_IOS_TYPING_SPEED = invalidValue;
+        await send("type", { text: invalidValue });
+      }
+    } finally {
+      if (prev === undefined) delete process.env.LUSOR_IOS_TYPING_SPEED;
+      else process.env.LUSOR_IOS_TYPING_SPEED = prev;
+    }
+    expect(sent.map((s) => [s.path, s.body])).toEqual([
+      ["/inputs/type", { rect: "", text: "off", clear: false }],
+      ["/inputs/type", { rect: "", text: "0", clear: false }],
+      ["/inputs/type", { rect: "", text: "FALSE", clear: false }],
+      ["/inputs/type", { rect: "", text: "custom", clear: false, typing_speed: 450 }],
+      ["/inputs/type", { rect: "", text: "clamped", clear: false, typing_speed: 2000 }],
+      ["/inputs/type", { rect: "", text: "bogus", clear: false, typing_speed: 700 }],
+      ["/inputs/type", { rect: "", text: "-10", clear: false, typing_speed: 700 }],
+      ["/inputs/type", { rect: "", text: "300ms", clear: false, typing_speed: 700 }],
     ]);
   });
 
