@@ -27,10 +27,13 @@ use tokio::task::JoinHandle;
 use crate::orientation::Orientation;
 use crate::{DEVICE_TIMEOUT, Error, Result, axstate};
 
-const SVC: &str = "com.apple.accessibility.axAuditDaemon.remoteAXService";
+pub(crate) const SVC: &str = "com.apple.accessibility.axAuditDaemon.remoteAXService";
 const ROUND_MAX_PAYLOADS: usize = 64;
 const ROUND_MAX_BYTES: usize = 4 << 20;
 const QUIET: Duration = Duration::from_millis(150);
+/// How long a complete round waits for `QUIET`. A page that is loading or
+/// animating never stops sending updates.
+const QUIET_LIMIT: Duration = Duration::from_millis(500);
 /// Native timing for accessibility dumps: a dump can take 1.8-2.5 s to start
 /// after a request, and re-asking restarts the dump. Wait longer before
 /// re-asking so an in-progress round is not cancelled before its
@@ -63,6 +66,15 @@ struct LiveState {
     rounds: u64,
     other_msgs: u64,
     dropped_rounds: u64,
+}
+
+impl LiveState {
+    /// Whether the updates that follow a complete round have stopped, or have
+    /// gone on for long enough.
+    fn settled(&self) -> bool {
+        self.last_payload.is_none_or(|at| at.elapsed() >= QUIET)
+            || self.filled_at.is_some_and(|at| at.elapsed() >= QUIET_LIMIT)
+    }
 }
 
 struct AxLive {
@@ -283,6 +295,19 @@ async fn open(tcp: &mut AdapterHandle, hs: &RsdHandshake) -> Result<AxLive> {
 }
 
 impl AxReader {
+    /// Connect and send a request nobody waits for. A connection's first one is
+    /// the one iOS may leave unanswered.
+    pub(crate) async fn warm_up(
+        &mut self,
+        tcp: &mut AdapterHandle,
+        hs: &RsdHandshake,
+    ) -> Result<()> {
+        let live = open(tcp, hs).await?;
+        let sent = live.req.send(true);
+        self.live = Some(live);
+        sent.map_err(|_| Error::new("transport", "ax request channel closed"))
+    }
+
     pub(crate) fn reset(&mut self) {
         self.live = None;
         self.ask = None;
@@ -316,8 +341,8 @@ impl AxReader {
         self.ask.take()
     }
 
-    /// Payloads of the next complete round started after the request, once
-    /// none has arrived for `QUIET`. Re-asks once on the same connection,
+    /// Payloads of the next complete round started after the request, once it
+    /// has settled. Re-asks once on the same connection,
     /// then reopens once (engine `read_round`).
     async fn read_round(
         &mut self,
@@ -426,8 +451,7 @@ impl AxReader {
                                 first_ms = ms(lp - t);
                             }
                             let fresh = g.latest.as_ref().is_some_and(|x| x.1 >= t);
-                            let quiet = g.last_payload.is_none_or(|lp| lp.elapsed() >= QUIET);
-                            if g.seq > start_seq && fresh && quiet {
+                            if g.seq > start_seq && fresh && g.settled() {
                                 break Ok((
                                     g.latest.as_ref().map(|x| x.2.clone()).unwrap_or_default(),
                                     t,
@@ -611,5 +635,24 @@ impl AxReader {
             j["a11y_tree_full"] = serde_json::Value::String(r.tree.clone());
         }
         Ok((j, timing, round.used_ask))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_complete_round_settles_even_while_updates_keep_coming() {
+        let ago = |by: Duration| Instant::now().checked_sub(by);
+        let state = |filled: Duration, last: Duration| LiveState {
+            filled_at: ago(filled),
+            last_payload: ago(last),
+            ..LiveState::default()
+        };
+        let now = Duration::ZERO;
+        assert!(!state(now, now).settled());
+        assert!(state(QUIET, QUIET).settled());
+        assert!(state(QUIET_LIMIT, now).settled());
     }
 }

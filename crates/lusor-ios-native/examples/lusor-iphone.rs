@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use lusor_ios_native::webinspector::{TargetFrame, parse_target_frame, wrap_target_message};
 use lusor_ios_native::{
     Button, ConnectOptions, Session, Unlock, WebInspectorClient, connect, doctor, kill_app,
-    launch_app, list_devices, pair_wireless,
+    launch_app, list_devices, pair_wireless, read_screen,
 };
 
 const USAGE: &str = "usage: lusor-iphone [--udid UDID] <command>
@@ -33,7 +33,7 @@ const USAGE: &str = "usage: lusor-iphone [--udid UDID] <command>
   launch BUNDLE_ID              open an app without opening a display session
   kill BUNDLE_ID                stop a running app without opening a display session
   screenshot FILE.png
-  ax [--full]                   accessibility tree and screen bounds JSON
+  ax [--full]                   accessibility tree and screen bounds JSON; opens no display session
   webinspector list             list RSD inspector services and Safari/WKWebView targets
   webinspector dom APP PAGE     passive DOM.getDocument + DOM.getOuterHTML read
   run STEP...                   commands above, one quoted argument each, over one connection;
@@ -338,6 +338,15 @@ async fn run() {
             }
             return;
         }
+        Cmd::Ax(full) => match read_screen(udid.as_deref(), full).await {
+            Ok(state) => {
+                println!("{}", serde_json::to_string_pretty(&state).unwrap());
+                return;
+            }
+            // Opening a session installs them.
+            Err(e) if e.code == "ddi_missing" => {}
+            Err(e) => die(e),
+        },
         Cmd::Launch(bundle) => {
             let pid = launch_app(udid.as_deref(), &bundle)
                 .await

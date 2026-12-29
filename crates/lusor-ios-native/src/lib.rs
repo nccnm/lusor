@@ -1359,16 +1359,7 @@ async fn connect_network<S: PairingStore>(
         &format!("network, {} services", conn.1.services.len()),
     );
 
-    let phone = bounded("developer_mode", STEP_TIMEOUT, async {
-        let (tcp, hs) = &mut conn;
-        let mut ld = LockdownClient::connect_rsd(tcp, hs)
-            .await
-            .map_err(tx("lockdown over RSD"))?;
-        let info = lockdown_info(&mut ld).await;
-        let _ = ld.shutdown().await;
-        info
-    })
-    .await?;
+    let phone = bounded("developer_mode", STEP_TIMEOUT, rsd_info(&mut conn)).await?;
     if ios_major(&phone.ios_version) < 27 {
         return Err(Error::new(
             "ios_unsupported",
@@ -1432,6 +1423,13 @@ async fn finish<S: PairingStore>(
     let (uhid, indigo, surfaces) = bounded("input", STEP_TIMEOUT, open_input(&mut conn)).await?;
     step(p, "input", &format!("{surfaces} surfaces"));
 
+    // Starting the display stream can interrupt the first read, so have that
+    // one under way before. A session works without it.
+    let mut ax = ax::AxReader::default();
+    if let Err(e) = bounded("ax", STEP_TIMEOUT, ax.warm_up(&mut conn.0, &conn.1)).await {
+        log::warn!("the first AX request failed: {e}");
+    }
+
     let sinks = stream::Sinks {
         video: opts.on_access_unit.map(Arc::new),
         audio: opts.on_audio_unit.map(Arc::new),
@@ -1454,7 +1452,7 @@ async fn finish<S: PairingStore>(
         indigo: Some(indigo),
         stream: Some(st),
         sinks,
-        ax: ax::AxReader::default(),
+        ax,
         springboard: None,
         orientation: Orientation::default(),
         front,
@@ -1621,6 +1619,15 @@ async fn session_info(dev: &UsbmuxdDevice, pf: &PairingFile) -> Result<PhoneInfo
 
 /// Identity, Developer Mode and screen size from a lockdown that answers
 /// session values: a USB session, or the trusted lockdown over RSD.
+async fn rsd_info((tcp, hs): &mut Conn) -> Result<PhoneInfo> {
+    let mut ld = LockdownClient::connect_rsd(tcp, hs)
+        .await
+        .map_err(tx("lockdown over RSD"))?;
+    let info = lockdown_info(&mut ld).await;
+    let _ = ld.shutdown().await;
+    info
+}
+
 async fn lockdown_info(ld: &mut LockdownClient) -> Result<PhoneInfo> {
     let v = ld.get_value(None, None).await.map_err(tx("get_value"))?;
     let itunes = ld
@@ -1804,6 +1811,45 @@ pub async fn kill_app(udid: Option<&str>, bundle_id: &str) -> Result<Option<u32>
         kill_running_app(&mut conn, bundle_id),
     )
     .await
+}
+
+/// [`Session::ax_state`] without a display session, which can interrupt a read
+/// and which this does not need.
+///
+/// # Errors
+/// `ddi_missing` when the developer services are not available; [`connect`]
+/// installs them.
+pub async fn read_screen(udid: Option<&str>, both: bool) -> Result<serde_json::Value> {
+    let (mut conn, _keepalive) = bare_conn(udid).await?;
+    if !conn.1.services.contains_key(ax::SVC) {
+        return Err(Error::new(
+            "ddi_missing",
+            "the developer services are not available",
+        ));
+    }
+    let mut ax = ax::AxReader::default();
+    ax.turned = bounded("orientation", STEP_TIMEOUT, async {
+        let phone = rsd_info(&mut conn).await?;
+        let (tcp, hs) = &mut conn;
+        let mut springboard = SpringBoardServicesClient::connect_rsd(tcp, hs)
+            .await
+            .map_err(tx("springboardservices connect"))?;
+        let orientation = springboard
+            .get_interface_orientation()
+            .await
+            .map_err(tx("interface orientation"))?;
+        Ok((
+            Orientation::from_device(orientation).unwrap_or_default(),
+            phone.points(),
+        ))
+    })
+    .await?;
+    let (tcp, hs) = &mut conn;
+    bounded("ax", AX_TIMEOUT, async {
+        ax.state(tcp, hs, both, None, &mut |_| false, None).await
+    })
+    .await
+    .map(|(state, ..)| state)
 }
 
 /// Launch an app, or bring it to the front, without a display session. Unlike
