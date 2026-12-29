@@ -84,6 +84,11 @@ const REBUILD_TIMEOUT: Duration = Duration::from_secs(30);
 const REBUILD_RETRY: Duration = Duration::from_millis(500);
 /// Minimum settle gap after input before launching apps or reading AX state.
 const INPUT_GAP: Duration = Duration::from_millis(500);
+/// How long closing waits for the last input to reach the device.
+const INPUT_ACK_WAIT: Duration = Duration::from_secs(2);
+/// How long the last input needs the stream after it: on an iPad, Home was
+/// dropped at 500 ms and worked from 600 ms.
+const CLOSE_INPUT_GAP: Duration = Duration::from_millis(1000);
 const AX_INPUT_GAP: Duration = Duration::from_millis(800);
 /// Per-verb bound (launch keeps its own 10 s bound).
 const VERB_TIMEOUT: Duration = Duration::from_secs(30);
@@ -2860,8 +2865,28 @@ impl Session {
         Err(failed)
     }
 
-    /// Stop the stream and drop every connection.
+    /// The device acts on input only while the display stream is live, so wait
+    /// until the last input has arrived and had time to act.
+    async fn finish_input(&mut self) {
+        if self.poisoned.is_some() {
+            return;
+        }
+        let arrived = async {
+            if let Some(u) = &self.uhid {
+                u.acks.acked().await;
+            }
+            if let Some(i) = &self.indigo {
+                i.acks.acked().await;
+            }
+        };
+        let _ = tokio::time::timeout(INPUT_ACK_WAIT, arrived).await;
+        self.settle(CLOSE_INPUT_GAP).await;
+    }
+
+    /// Let the last input take effect, then stop the stream and drop every
+    /// connection.
     pub async fn close(mut self) {
+        self.finish_input().await;
         *self.keyframes.lock().unwrap_or_else(|p| p.into_inner()) = None;
         self.ax.reset();
         self.front.close();
