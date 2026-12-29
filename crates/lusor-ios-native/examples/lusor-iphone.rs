@@ -10,12 +10,13 @@ use std::time::{Duration, Instant};
 use lusor_ios_native::webinspector::{TargetFrame, parse_target_frame, wrap_target_message};
 use lusor_ios_native::{
     Button, ConnectOptions, Session, WebInspectorClient, connect, doctor, kill_usb_app,
-    list_devices,
+    list_devices, pair_wireless,
 };
 
 const USAGE: &str = "usage: lusor-iphone [--udid UDID] <command>
   list                          iOS devices visible via usbmuxd (USB and Wi-Fi, no connect)
   doctor                        check usbmuxd, attached devices, pairing, Developer Mode, and DDI
+  wifi-pair                     register this computer for use over Wi-Fi (run once; without USB pass --udid)
   info                          connect and print device info
   smoke [--out FILE.png]        screenshot, AX tree, Home, page swipe left/right, AX again
   tap X Y                       (points, top-left origin)
@@ -52,6 +53,7 @@ fn die(msg: impl std::fmt::Display) -> ! {
 enum Cmd {
     List,
     Doctor,
+    WifiPair,
     Info,
     Smoke(Option<String>),
     Tap(f64, f64),
@@ -113,6 +115,7 @@ fn parse(mut a: Vec<String>) -> (Option<String>, Cmd) {
     let cmd = match name.as_str() {
         "list" => Cmd::List,
         "doctor" => Cmd::Doctor,
+        "wifi-pair" => Cmd::WifiPair,
         "info" => Cmd::Info,
         "smoke" => Cmd::Smoke(out),
         "tap" => Cmd::Tap(n(1), n(2)),
@@ -231,6 +234,13 @@ async fn run() {
             }
             return;
         }
+        Cmd::WifiPair => {
+            let udid = pair_wireless(udid.as_deref())
+                .await
+                .unwrap_or_else(|e| die(e));
+            println!("{udid} is paired for Wi-Fi");
+            return;
+        }
         Cmd::Kill(bundle) => {
             match kill_usb_app(udid.as_deref(), &bundle)
                 .await
@@ -245,7 +255,7 @@ async fn run() {
     }
     let mut s = open(udid).await;
     match cmd {
-        Cmd::List | Cmd::Doctor | Cmd::Kill(_) => unreachable!(),
+        Cmd::List | Cmd::Doctor | Cmd::WifiPair | Cmd::Kill(_) => unreachable!(),
         Cmd::Info => println!("{:#?}", s.phone),
         Cmd::Tap(x, y) => ok(s.tap(x, y).await, "tap"),
         Cmd::LongPress(x, y, ms) => ok(s.long_press(x, y, ms).await, "long-press"),

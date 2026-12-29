@@ -26,11 +26,15 @@ mod ddi;
 mod doctor;
 mod front;
 mod hid;
+mod mdns;
+mod netlock;
 mod pairing;
 mod pasteboard;
+mod rppair;
 mod stream;
 /// Apple WebInspector RSD client for Safari and WKWebView CDP inspection.
 pub mod webinspector;
+mod wireless;
 
 use std::any::Any;
 use std::future::Future;
@@ -71,6 +75,7 @@ pub use webinspector::{
     TargetFrame, WEBINSPECTOR_RSD_SERVICES, WebInspectorClient, WebTarget, parse_target_frame,
     wrap_target_message,
 };
+pub use wireless::{pair_wireless, wireless_devices};
 
 const LABEL: &str = "lusor-ios-native";
 const USBMUX_FORWARD_LABEL: &str = "lusor-phone-cli";
@@ -457,6 +462,21 @@ fn pick_usb_device(devices: Vec<UsbmuxdDevice>, udid: &str) -> Result<UsbmuxdDev
             "no_device",
             format!("no USB-attached iPhone with UDID {udid} found via usbmuxd"),
         ))
+    }
+}
+
+/// The only USB-attached device.
+fn pick_only_usb_device(devices: Vec<UsbmuxdDevice>) -> Result<UsbmuxdDevice> {
+    let mut usb = devices
+        .into_iter()
+        .filter(|d| matches!(d.connection_type, Connection::Usb));
+    match (usb.next(), usb.next()) {
+        (Some(dev), None) => Ok(dev),
+        (None, _) => Err(Error::new("no_device", "no iPhone or iPad on USB")),
+        _ => Err(Error::new(
+            "no_device",
+            "several devices are on USB; pass a UDID",
+        )),
     }
 }
 
@@ -1195,8 +1215,16 @@ pub async fn connect<S: PairingStore>(mut opts: ConnectOptions<S>) -> Result<Ses
     if let Some(open) = opts.network.take() {
         return connect_network(open, opts).await;
     }
+    let dev = match pick(opts.udid.as_deref()).await {
+        Ok(dev) => dev,
+        Err(e) => {
+            return match wireless::target(opts.udid.as_deref()).await? {
+                Some(udid) => connect_wireless(udid, opts).await,
+                None => Err(e),
+            };
+        }
+    };
     let p = &opts.progress;
-    let dev = pick(opts.udid.as_deref()).await?;
     let udid = dev.udid.clone();
 
     let ios = bounded("lockdown", STEP_TIMEOUT, read_probe(&dev))
@@ -1227,6 +1255,21 @@ pub async fn connect<S: PairingStore>(mut opts: ConnectOptions<S>) -> Result<Ses
     let conn = bounded("tunnel", STEP_TIMEOUT, quiet(tunnel(&dev, &pairing))).await?;
     step(p, "tunnel", &format!("{} services", conn.1.services.len()));
     finish(conn, phone, opts, Some((udid, pairing)), None).await
+}
+
+/// [`connect`] to a device paired with [`pair_wireless`] that `usbmuxd` does
+/// not list.
+async fn connect_wireless<S: PairingStore>(
+    udid: String,
+    mut opts: ConnectOptions<S>,
+) -> Result<Session> {
+    let target = udid.clone();
+    opts.udid = Some(udid);
+    connect_network(
+        Box::new(move || Box::pin(async move { wireless::open(&target).await })),
+        opts,
+    )
+    .await
 }
 
 /// [`connect`] over [`ConnectOptions::network`]: the tunnel, then RSD, the

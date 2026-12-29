@@ -7,7 +7,8 @@ No Xcode installation, no WebDriverAgent build, no runner app on the phone, and 
 ## Transports and platforms
 
 - **USB:** Direct connection through the host `usbmuxd` daemon (macOS built-in `usbmuxd`, Linux `usbmuxd`, or Windows Apple Mobile Device Service).
-- **Wi-Fi:** Local-network devices advertised by `usbmuxd` (discovered by `list_devices()` and `doctor()`), or pre-authenticated RemotePairing tunnels via `ConnectOptions::network`.
+- **Direct Wi-Fi:** After `pair_wireless(udid)` once, `connect` reaches the device over the local network whenever `usbmuxd` does not list it, with no cable, companion app, or heartbeat. See [Direct Wi-Fi](#direct-wi-fi).
+- **Wi-Fi through `usbmuxd`:** Local-network devices advertised by `usbmuxd` (discovered by `list_devices()` and `doctor()`), or pre-authenticated RemotePairing tunnels via `ConnectOptions::network`.
 - **Tailscale and remote tunnels:** Pass a `NetOpener` in `ConnectOptions::network` wrapping an authenticated CoreDevice tunnel (RemotePairing pair-verify plus TLS-PSK). The userspace TCP stack, RSD, HID, accessibility tree, screenshots, and WebInspector run identically over the tunnel.
 - **Platforms:** macOS (arm64 and x64), Linux, and Windows.
 
@@ -46,6 +47,19 @@ Requires a Tokio runtime. Open one `Session` per device. Every operation is boun
 - **Front app tracking:** `session.front_reader().front_app()` reads the latest foreground app from `mobilenotifications` with zero extra phone I/O.
 - **Pasteboard:** `pasteboard_text()` and `set_pasteboard_text()` read and write the general pasteboard through CoreDevice without bringing any app to the front. Tracing is disabled for both calls.
 - **WebInspector (CDP):** `session.cdp()` connects to `com.apple.webinspector.shim.remote` (falling back to `com.apple.webinspector`) for listing Safari/WKWebView targets and forwarding WebKit Inspector Protocol JSON-RPC frames without auto-enabling `Runtime` or `Debugger`.
+
+## Direct Wi-Fi
+
+```bash
+./target/release/examples/lusor-iphone --udid <UDID> wifi-pair
+./target/release/examples/lusor-iphone --udid <UDID> screenshot screen.png
+```
+
+`pair_wireless` needs a device that already trusts this computer. It goes over USB when the device is attached, otherwise over the network if the device's Wi-Fi connections are on (`enable_wifi_connections`) and it is awake. No prompt appears, and the computer is listed on the device among its paired developer computers.
+
+`connect` dials the last known address and searches Bonjour (`_remotepairing._tcp`) at the same time. Both sides prove their identity: a peer that does not hold the device's long-term key is refused with `wireless_impostor`. A sleeping device may answer at its last address without advertising itself, so a device whose address changed may have to be woken once.
+
+Wireless pairings are stored as `<UDID>.plist` in `LUSOR_REMOTE_PAIRING_DIR`, or by default in `lusor/remote-pairing` under `%LOCALAPPDATA%`, `~/Library/Application Support`, or `$XDG_DATA_HOME`. They grant control of the device, so protect them like lockdown pairing records. Only IPv4 networks are searched.
 
 ## Pairing records
 
