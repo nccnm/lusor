@@ -182,8 +182,27 @@ fn summary(j: &serde_json::Value) -> String {
     )
 }
 
-#[tokio::main(flavor = "multi_thread", worker_threads = 2)]
-async fn main() {
+/// The connect future outgrows the 1 MiB main thread stack of Windows.
+const STACK: usize = 8 << 20;
+
+fn main() {
+    std::thread::Builder::new()
+        .stack_size(STACK)
+        .spawn(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .thread_stack_size(STACK)
+                .enable_all()
+                .build()
+                .unwrap_or_else(|e| die(e))
+                .block_on(run());
+        })
+        .unwrap_or_else(|e| die(e))
+        .join()
+        .unwrap_or_else(|_| std::process::exit(101));
+}
+
+async fn run() {
     static L: Stderr = Stderr;
     let _ = log::set_logger(&L);
     log::set_max_level(log::LevelFilter::Info);
