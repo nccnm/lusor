@@ -46,10 +46,9 @@ Every point and frame is in points from the top left of the screen as it is turn
 
 ## Unlocking
 
-`unlock(passcode)` wakes a locked device, brings up the numeric keypad, and enters the owner's passcode once. Lockdown reports whether it worked. `enter_passcode(passcode)` does the same for a prompt an app such as Settings is showing. The example CLI reads the passcode from `LUSOR_PASSCODE`; it is never logged or stored.
+`unlock(passcode)` wakes a locked device, swipes up to its prompt, and types the owner's numeric passcode once as keyboard input. It does not depend on key positions, orientation, or device language. Lockdown reports whether it worked. `enter_passcode(passcode)` types a 4 or 6 digit passcode into an empty prompt an app such as Settings is showing, recognized by its English accessibility label, and fails with `no_prompt` otherwise. The example CLI reads the passcode from `LUSOR_PASSCODE`; it is never logged or stored.
 
 - A passcode that is not accepted returns `passcode_wrong`. Further attempts return `passcode_refused`, also from later processes, until the device was unlocked by hand and `unlock` has seen it unlocked.
-- Digits are entered only into a complete, empty keypad of matching length found in the accessibility tree. Otherwise the call fails with `no_prompt` and enters nothing. This includes alphanumeric passcodes, device languages other than English, and an iOS lock screen that has stopped answering accessibility reads.
 - After a restart a device does not rejoin Wi-Fi until it is unlocked by hand once.
 
 ## Session guarantees
