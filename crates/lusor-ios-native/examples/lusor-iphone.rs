@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use lusor_ios_native::webinspector::{TargetFrame, parse_target_frame, wrap_target_message};
 use lusor_ios_native::{
-    Button, ConnectOptions, Session, WebInspectorClient, connect, doctor, kill_usb_app,
+    Button, ConnectOptions, Session, Unlock, WebInspectorClient, connect, doctor, kill_usb_app,
     list_devices, pair_wireless,
 };
 
@@ -19,11 +19,15 @@ const USAGE: &str = "usage: lusor-iphone [--udid UDID] <command>
   wifi-pair                     register this computer for use over Wi-Fi (run once; without USB pass --udid)
   info                          connect and print device info
   smoke [--out FILE.png]        screenshot, AX tree, Home, page swipe left/right, AX again
-  tap X Y                       (points, top-left origin)
+  tap X Y                       points from the top left of the screen as it is turned, as in ax
   long-press X Y MS
   swipe X1 Y1 X2 Y2
   button home|lock|volume-up|volume-down
   key return|delete|tab|escape
+  rotate left|right             turn the interface by 90 degrees
+  unlock                        unlock with the passcode in LUSOR_PASSCODE; never retries a wrong one
+  passcode                      enter LUSOR_PASSCODE into the prompt an app is showing
+  restart                       restart the device; Wi-Fi returns after it is unlocked by hand once
   type TEXT [--clear]
   launch BUNDLE_ID
   kill BUNDLE_ID                stop a running app without opening a display session
@@ -54,6 +58,10 @@ enum Cmd {
     List,
     Doctor,
     WifiPair,
+    Rotate(bool),
+    Unlock,
+    Passcode,
+    Restart,
     Info,
     Smoke(Option<String>),
     Tap(f64, f64),
@@ -123,6 +131,14 @@ fn parse(mut a: Vec<String>) -> (Option<String>, Cmd) {
         "swipe" => Cmd::Swipe(n(1), n(2), n(3), n(4)),
         "button" => Cmd::Button(s(1).parse().unwrap_or_else(|e| die(e))),
         "key" => Cmd::Key(s(1)),
+        "rotate" => match s(1).as_str() {
+            "left" => Cmd::Rotate(false),
+            "right" => Cmd::Rotate(true),
+            other => die(format!("unknown direction {other}\n{USAGE}")),
+        },
+        "unlock" => Cmd::Unlock,
+        "passcode" => Cmd::Passcode,
+        "restart" => Cmd::Restart,
         "type" => Cmd::Type(s(1), clear),
         "launch" => Cmd::Launch(s(1)),
         "kill" => Cmd::Kill(s(1)),
@@ -167,6 +183,10 @@ fn ok(r: lusor_ios_native::Result<()>, what: &str) {
         Ok(()) => println!("{what}: ok"),
         Err(e) => die(format!("{what}: {e}")),
     }
+}
+
+fn passcode() -> String {
+    std::env::var("LUSOR_PASSCODE").unwrap_or_else(|_| die("set LUSOR_PASSCODE first"))
 }
 
 fn summary(j: &serde_json::Value) -> String {
@@ -264,6 +284,14 @@ async fn run() {
             "swipe",
         ),
         Cmd::Button(b) => ok(s.press_button(b).await, "button"),
+        Cmd::Rotate(right) => ok(s.rotate(right).await, "rotate"),
+        Cmd::Unlock => match s.unlock(&passcode()).await {
+            Ok(Unlock::Unlocked) => println!("unlocked"),
+            Ok(Unlock::AlreadyUnlocked) => println!("already unlocked"),
+            Err(e) => die(e),
+        },
+        Cmd::Passcode => ok(s.enter_passcode(&passcode()).await, "passcode"),
+        Cmd::Restart => ok(s.restart_phone().await, "restart"),
         Cmd::Key(k) => println!("{}", s.press_key(&k).await.unwrap_or_else(|e| die(e))),
         Cmd::Type(t, clear) => println!(
             "{}",
@@ -285,7 +313,7 @@ async fn run() {
         Cmd::WebInspectorList => run_webinspector_list(&s).await,
         Cmd::WebInspectorDom(app_id, page_id) => run_webinspector_dom(&s, &app_id, page_id).await,
         Cmd::Smoke(out) => {
-            let (w, h) = s.phone.points();
+            let (w, h) = s.screen_size().await.unwrap_or_else(|e| die(e));
             let t = Instant::now();
             let png = s
                 .screenshot_png()

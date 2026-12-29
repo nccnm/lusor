@@ -112,7 +112,7 @@ pub(crate) async fn tap(u: &mut Hid, x: u16, y: u16) -> Result<()> {
         ));
     }
     if gap > TAP_SLOW_WARN {
-        log::warn!("tap ({x},{y}): release went out {ms} ms after press; sent as a tap");
+        log::warn!("tap: release went out {ms} ms after press; sent as a tap");
     }
     Ok(())
 }

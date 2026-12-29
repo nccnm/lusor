@@ -29,6 +29,7 @@ idevice = { version = "=0.1.69", default-features = false, features = [
   "tss",
   "remote_pairing",
   "mdns",
+  "springboardservices",
 ] }
 jktcp = { version = "=0.1.8", default-features = false }
 serde.workspace = true

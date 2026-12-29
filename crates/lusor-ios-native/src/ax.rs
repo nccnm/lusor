@@ -24,6 +24,7 @@ use idevice::tcp::handle::AdapterHandle;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+use crate::orientation::Orientation;
 use crate::{DEVICE_TIMEOUT, Error, Result, axstate};
 
 const SVC: &str = "com.apple.accessibility.axAuditDaemon.remoteAXService";
@@ -84,6 +85,8 @@ impl Drop for AxLive {
 
 #[derive(Default)]
 pub(crate) struct AxReader {
+    /// The interface's orientation and the native screen size, for SpringBoard.
+    pub(crate) turned: (Orientation, (f64, f64)),
     live: Option<AxLive>,
     ask: Option<Ask>,
 }
@@ -557,7 +560,7 @@ impl AxReader {
             .await?;
         let t1 = Instant::now();
         let els = axstate::decode(&round.payloads);
-        let r = axstate::render(&els);
+        let r = axstate::render(&els, self.turned.0, self.turned.1);
         let (rounds, dropped) = self
             .live
             .as_ref()

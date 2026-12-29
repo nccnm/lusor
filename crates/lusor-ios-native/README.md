@@ -40,6 +40,18 @@ session.close().await;
 # }
 ```
 
+## Orientation
+
+Every point and frame is in points from the top left of the screen as it is turned, matching screenshots. `tap`, `swipe`, and accessibility frames convert to the device's native space internally, in all four orientations. `orientation()` and `screen_size()` report the current state, and `rotate(clockwise)` turns the interface.
+
+## Unlocking
+
+`unlock(passcode)` wakes a locked device, brings up the numeric keypad, and enters the owner's passcode once. Lockdown reports whether it worked. `enter_passcode(passcode)` does the same for a prompt an app such as Settings is showing. The example CLI reads the passcode from `LUSOR_PASSCODE`; it is never logged or stored.
+
+- A passcode that is not accepted returns `passcode_wrong`. Further attempts return `passcode_refused`, also from later processes, until the device was unlocked by hand and `unlock` has seen it unlocked.
+- Digits are entered only into a complete, empty keypad of matching length found in the accessibility tree. Otherwise the call fails with `no_prompt` and enters nothing. This includes alphanumeric passcodes, device languages other than English, and an iOS lock screen that has stopped answering accessibility reads.
+- After a restart a device does not rejoin Wi-Fi until it is unlocked by hand once.
+
 ## Session guarantees
 
 Requires a Tokio runtime. Open one `Session` per device. Every operation is bounded (60 s per connect step, 480 s DDI install, 30 s per verb, 10 s app launch/kill, 10 s per `usbmuxd` call). If a verb times out mid-message, the session marks itself `poisoned` so callers close and reconnect cleanly.

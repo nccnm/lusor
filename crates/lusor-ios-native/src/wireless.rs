@@ -117,6 +117,37 @@ async fn save(udid: &str, pairing: &Pairing) -> Result<()> {
     FilePairingStore::new(directory()?).put(udid, &bytes).await
 }
 
+/// The marker [`crate::Session::unlock`] leaves after a passcode that did not work.
+fn refused_marker(udid: &str) -> Result<PathBuf> {
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b == b'-';
+    if udid.is_empty() || !udid.bytes().all(plain) {
+        return Err(Error::new(
+            "bad_request",
+            "the UDID is not a plain identifier",
+        ));
+    }
+    Ok(directory()?.join(format!("{udid}.passcode-refused")))
+}
+
+pub(crate) fn passcode_refused(udid: &str) -> Result<bool> {
+    refused_marker(udid)?
+        .try_exists()
+        .map_err(|e| Error::new("storage", format!("passcode marker: {e}")))
+}
+
+pub(crate) fn set_passcode_refused(udid: &str, refused: bool) -> Result<()> {
+    let path = refused_marker(udid)?;
+    let done = if refused {
+        std::fs::create_dir_all(directory()?).and_then(|()| std::fs::write(&path, []))
+    } else {
+        match std::fs::remove_file(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            other => other,
+        }
+    };
+    done.map_err(|e| Error::new("storage", format!("passcode marker: {e}")))
+}
+
 /// UDIDs of the devices paired with [`pair_wireless`], sorted.
 pub fn wireless_devices() -> Result<Vec<String>> {
     let Ok(entries) = std::fs::read_dir(directory()?) else {

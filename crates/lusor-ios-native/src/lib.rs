@@ -28,10 +28,12 @@ mod front;
 mod hid;
 mod mdns;
 mod netlock;
+mod orientation;
 mod pairing;
 mod pasteboard;
 mod rppair;
 mod stream;
+mod unlock;
 /// Apple WebInspector RSD client for Safari and WKWebView CDP inspection.
 pub mod webinspector;
 mod wireless;
@@ -46,12 +48,14 @@ use std::time::{Duration, Instant};
 
 use idevice::pairing_file::PairingFile;
 use idevice::services::core_device::{
-    ImageFormat, IndigoHidClient, ScreenCaptureServiceClient, UniversalHidServiceClient,
+    ImageFormat, IndigoHidClient, OrientationServiceClient, RotationDirection,
+    ScreenCaptureServiceClient, UniversalHidServiceClient,
 };
 use idevice::services::core_device_proxy::CoreDeviceProxy;
 use idevice::services::diagnostics_relay::DiagnosticsRelayClient;
 use idevice::services::lockdown::LockdownClient;
 use idevice::services::rsd::RsdHandshake;
+use idevice::springboardservices::SpringBoardServicesClient;
 use idevice::tcp::handle::{AckProbe, AdapterHandle};
 use idevice::usbmuxd::{Connection, UsbmuxdAddr, UsbmuxdConnection, UsbmuxdDevice};
 use idevice::{Idevice, IdeviceService, RsdService};
@@ -67,10 +71,12 @@ pub use hid::{Button, DEVICE_TIMEOUT, Dropped, Hold, unmapped_chars};
 /// Async byte stream required by [`NetTunnel`]: any Tokio
 /// `AsyncRead + AsyncWrite + Unpin + Send + Sync + Debug`.
 pub use idevice::ReadWrite;
+pub use orientation::Orientation;
 use pairing::quiet;
 pub use pairing::{DefaultPairingStore, FilePairingStore, PairingStore, UsbmuxdStore};
 pub use pasteboard::NO_PASTEBOARD_SERVICE;
 pub use stream::AccessUnit;
+pub use unlock::Unlock;
 pub use webinspector::{
     TargetFrame, WEBINSPECTOR_RSD_SERVICES, WebInspectorClient, WebTarget, parse_target_frame,
     wrap_target_message,
@@ -812,7 +818,8 @@ pub struct PhoneInfo {
 }
 
 impl PhoneInfo {
-    /// Screen size in points.
+    /// Screen size in points, held upright. [`Session::screen_size`] follows the
+    /// interface.
     pub fn points(&self) -> (f64, f64) {
         (
             self.screen.width_px / self.screen.scale,
@@ -942,6 +949,7 @@ fn looks_locked(state: &serde_json::Value) -> bool {
         || tree.contains("flashlight-orb-button")
         || tree.contains("camera-orb-button")
         || tree.contains("label: 'Enter Passcode'")
+        || tree.contains("label: 'Use Passcode'")
 }
 
 /// Detect an active passcode keypad and return the center of its Cancel button.
@@ -997,6 +1005,10 @@ pub struct Session {
     /// Where the display stream's media goes, kept for a restart.
     sinks: stream::Sinks,
     ax: ax::AxReader,
+    /// Tells the interface orientation; opened on first use.
+    springboard: Option<SpringBoardServicesClient>,
+    /// The last orientation the device named.
+    orientation: Orientation,
     /// Frontmost app tracker driven by `mobilenotifications`.
     front: FrontReader,
     /// Timestamp of the most recent HID input; shared with [`KeyframeHandle`].
@@ -1409,6 +1421,8 @@ async fn finish<S: PairingStore>(
         stream: Some(st),
         sinks,
         ax: ax::AxReader::default(),
+        springboard: None,
+        orientation: Orientation::default(),
         front,
         last_input: Arc::new(Mutex::new(None)),
         keyframes,
@@ -2110,9 +2124,74 @@ enum InputKind {
 }
 
 impl Session {
-    /// Convert logical points (top-left origin) into 0..=65535 HID coordinates.
-    fn to_hid(&self, x: f64, y: f64) -> (u16, u16) {
+    /// Which way the interface is turned now.
+    pub async fn orientation(&mut self) -> Result<Orientation> {
+        let client = &mut self.springboard;
+        let named = guarded(
+            &mut self.conn,
+            &mut self.poisoned,
+            "orientation",
+            VERB_TIMEOUT,
+            async |(tcp, hs)| {
+                // A kept connection may have gone stale: one fresh try.
+                if let Some(c) = client
+                    && let Ok(o) = c.get_interface_orientation().await
+                {
+                    return Ok(o);
+                }
+                *client = None;
+                let mut c = SpringBoardServicesClient::connect_rsd(tcp, hs)
+                    .await
+                    .map_err(tx("springboardservices connect"))?;
+                let o = c
+                    .get_interface_orientation()
+                    .await
+                    .map_err(tx("interface orientation"))?;
+                *client = Some(c);
+                Ok(o)
+            },
+        )
+        .await?;
+        if let Some(o) = Orientation::from_device(named) {
+            self.orientation = o;
+        }
+        Ok(self.orientation)
+    }
+
+    /// The interface's size in points: the space of every point and frame.
+    pub async fn screen_size(&mut self) -> Result<(f64, f64)> {
+        Ok(self.orientation().await?.size(self.phone.points()))
+    }
+
+    /// Turn the device's interface by 90 degrees, clockwise or not.
+    pub async fn rotate(&mut self, clockwise: bool) -> Result<()> {
+        let direction = if clockwise {
+            RotationDirection::Right
+        } else {
+            RotationDirection::Left
+        };
+        guarded(
+            &mut self.conn,
+            &mut self.poisoned,
+            "rotate",
+            VERB_TIMEOUT,
+            async |(tcp, hs)| {
+                OrientationServiceClient::connect_rsd(tcp, hs)
+                    .await
+                    .map_err(tx("devicecontrol connect"))?
+                    .rotate(direction)
+                    .await
+                    .map(drop)
+                    .map_err(tx("rotate"))
+            },
+        )
+        .await
+    }
+
+    /// Convert an interface point into 0..=65535 HID coordinates.
+    fn to_hid(&self, orientation: Orientation, x: f64, y: f64) -> (u16, u16) {
         let (w, h) = self.phone.points();
+        let (x, y) = orientation.to_native((w, h), (x, y));
         let c = |v: f64| v.round().clamp(0.0, 65535.0) as u16;
         (c(x / w * 65535.0), c(y / h * 65535.0))
     }
@@ -2239,13 +2318,15 @@ impl Session {
 
     /// Tap at a point (points, top-left origin).
     pub async fn tap(&mut self, x: f64, y: f64) -> Result<()> {
-        let (hx, hy) = self.to_hid(x, y);
+        let orientation = self.orientation().await?;
+        let (hx, hy) = self.to_hid(orientation, x, y);
         self.hid("tap", async |u| hid::tap(u, hx, hy).await).await
     }
 
     /// Long press at a point for `ms` (clamped to 300..3000).
     pub async fn long_press(&mut self, x: f64, y: f64, ms: u32) -> Result<()> {
-        let (hx, hy) = self.to_hid(x, y);
+        let orientation = self.orientation().await?;
+        let (hx, hy) = self.to_hid(orientation, x, y);
         self.hid("long press", async |u| hid::long_press(u, hx, hy, ms).await)
             .await
     }
@@ -2267,8 +2348,9 @@ impl Session {
             opts.catch_after_ms,
             opts.catch_hold_ms,
         );
-        let a = self.to_hid(x1, y1);
-        let b = self.to_hid(x2, y2);
+        let orientation = self.orientation().await?;
+        let a = self.to_hid(orientation, x1, y1);
+        let b = self.to_hid(orientation, x2, y2);
         self.hid("swipe", async |u| hid::drag(u, a, b, &spec).await)
             .await
     }
@@ -2493,6 +2575,7 @@ impl Session {
                 "AX read deadline reached during post-input settle",
             ));
         }
+        self.ax.turned = (self.orientation().await?, self.phone.points());
         let ax = &mut self.ax;
         let r = guarded(
             &mut self.conn,
@@ -2653,7 +2736,6 @@ impl Session {
             self.lock_suspected = true;
             return Ok("passcode_required");
         }
-        let (w, h) = self.phone.points();
         let mut attempted = false;
         for attempt in 0..2 {
             if !has_remaining(soft_deadline, WAKE_ATTEMPT_MIN_REMAINING) {
@@ -2663,7 +2745,7 @@ impl Session {
             let action = if attempt == 0 {
                 self.press_button(Button::Home).await
             } else {
-                self.swipe_up(w, h).await
+                self.swipe_up().await
             };
             if let Err(e) = action
                 && (self.poisoned.is_some() || e.message.contains("adapter closed"))
@@ -2722,7 +2804,8 @@ impl Session {
     }
 
     /// From the bottom edge to mid-screen: the Face ID lock screen's dismiss.
-    async fn swipe_up(&mut self, w: f64, h: f64) -> Result<()> {
+    async fn swipe_up(&mut self) -> Result<()> {
+        let (w, h) = self.screen_size().await?;
         self.swipe(
             w / 2.0,
             h - 6.0,

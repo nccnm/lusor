@@ -4,6 +4,7 @@
 //! `{a11y_tree, phone_state, device_context}`, one element per line as
 //! `Type, {{x, y}, {w, h}}, identifier: '…', label: '…', placeholderValue: '…', value: …`.
 
+use crate::orientation::{Orientation, Rect};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use plist::Value;
@@ -381,12 +382,27 @@ struct Walk {
     out: Vec<String>,
     keyboard: bool,
     focused: Vec<serde_json::Value>,
+    /// How to turn SpringBoard's native frames, when it is the root.
+    springboard: Option<(Orientation, (f64, f64))>,
+}
+
+impl Walk {
+    fn frame(&self, e: &AxElem) -> Option<Rect> {
+        let frame = e.frame()?;
+        Some(match self.springboard {
+            Some((orientation, native)) => orientation.turn_frame(native, frame),
+            None => frame,
+        })
+    }
 }
 
 /// Render elements as the Lusor `a11y_tree` text. The root (an element no
 /// other element lists as a child, preferring the full-screen one) is the
 /// Application line without a frame; the rest follow in child order.
-pub fn render(els: &[AxElem]) -> Rendered {
+///
+/// Frames come out in the interface's space: SpringBoard, the one process
+/// without a label, reports its elements in the native one.
+pub fn render(els: &[AxElem], orientation: Orientation, native: (f64, f64)) -> Rendered {
     let by: HashMap<u64, &AxElem> = els.iter().map(|e| (e.oid, e)).collect();
     let child_ids: HashSet<u64> = els.iter().flat_map(|e| e.children()).collect();
     let mut roots: Vec<&AxElem> = els.iter().filter(|e| !child_ids.contains(&e.oid)).collect();
@@ -402,6 +418,9 @@ pub fn render(els: &[AxElem]) -> Rendered {
         .map(|f| (f.2, f.3))
         .unwrap_or((0.0, 0.0));
     let mut w = Walk::default();
+    if app.is_some_and(|a| a.label().trim().is_empty()) {
+        w.springboard = Some((orientation, native));
+    }
     fn walk(e: &AxElem, depth: usize, root: bool, by: &HashMap<u64, &AxElem>, w: &mut Walk) {
         if !w.seen.insert(e.oid) {
             return;
@@ -420,7 +439,7 @@ pub fn render(els: &[AxElem]) -> Rendered {
             w.keyboard = true;
         }
         let mut line = format!("{}{}", " ".repeat(2 * depth), ty);
-        if !root && let Some((x, y, w, h)) = e.frame() {
+        if !root && let Some((x, y, w, h)) = w.frame(e) {
             line.push_str(&format!(", {{{{{x:.1}, {y:.1}}}, {{{w:.1}, {h:.1}}}}}"));
         }
         let ident = one_line(&e.s(ATTR_IDENT));
@@ -460,7 +479,7 @@ pub fn render(els: &[AxElem]) -> Rendered {
                 } else {
                     raw
                 };
-                let frame = e.frame().map(|(x, y, width, height)| {
+                let frame = w.frame(e).map(|(x, y, width, height)| {
                     serde_json::json!({ "x": x, "y": y, "width": width, "height": height })
                 });
                 w.focused.push(serde_json::json!({
