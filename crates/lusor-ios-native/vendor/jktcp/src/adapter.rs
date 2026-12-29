@@ -418,6 +418,7 @@ pub struct Adapter {
     pcap: Option<PcapLog>,
     /// Maximum Segment Size for TCP data (payload only, no headers).
     mss: usize,
+    receive_mss: Option<u16>,
     send_window: usize,
     udp_sockets: HashMap<u16, VecDeque<UdpDatagram>>,
     /// IP packets waiting to be written to `peer`, oldest first. Writes go
@@ -444,6 +445,7 @@ impl Adapter {
             bytes_in_buf: 0,
             pcap: None,
             mss: DEFAULT_MSS,
+            receive_mss: None,
             send_window: DEFAULT_SEND_WINDOW,
             udp_sockets: HashMap::new(),
             outbox: VecDeque::new(),
@@ -458,6 +460,13 @@ impl Adapter {
     /// tunnel you are using. Defaults to 1220 (based on IPv6 min MTU 1280).
     pub fn set_mss(&mut self, mss: usize) -> &mut Self {
         self.mss = mss;
+        self
+    }
+
+    /// Advertise the largest inbound TCP segment, normally the tunnel's MTU
+    /// minus headers. Unset, the peer sends at most 1220 bytes per segment.
+    pub fn set_receive_mss(&mut self, mss: u16) -> &mut Self {
+        self.receive_mss = Some(mss);
         self
     }
 
@@ -1235,7 +1244,10 @@ impl Adapter {
             ));
         };
         // Advertise window scaling so the peer can scale its window field.
-        let wscale = crate::packets::window_scale_option(OUR_WSCALE);
+        let mut options = crate::packets::window_scale_option(OUR_WSCALE).to_vec();
+        if let Some(mss) = self.receive_mss {
+            options.extend_from_slice(&crate::packets::max_segment_option(mss));
+        }
         let tcp = TcpPacket::create(
             self.host_ip,
             self.peer_ip,
@@ -1248,7 +1260,7 @@ impl Adapter {
                 ..Default::default()
             },
             u16::MAX - 1,
-            &wscale,
+            &options,
             &[],
         );
         let ip = self.ip_wrap(&tcp);

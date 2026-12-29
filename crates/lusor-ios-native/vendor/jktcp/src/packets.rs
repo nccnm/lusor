@@ -677,6 +677,13 @@ pub fn window_scale_option(shift: u8) -> [u8; 3] {
     [3, 3, shift.min(14)]
 }
 
+/// The Maximum Segment Size option: the largest segment we accept. Without it
+/// the peer falls back to the IPv6 minimum of 1220 bytes.
+pub fn max_segment_option(mss: u16) -> [u8; 4] {
+    let [hi, lo] = mss.to_be_bytes();
+    [2, 4, hi, lo]
+}
+
 /// Scan a TCP options blob for the Window Scale option. Returns the shift
 /// count if present and well-formed; otherwise None.
 pub fn parse_window_scale(options: &[u8]) -> Option<u8> {

@@ -96,6 +96,8 @@ const STREAM_START_BUDGET: Duration = Duration::from_secs(10);
 /// Maximum duration of a [`StreamStart::Refresh`] [`Session::refresh_stream`]
 /// call while a stream is active (in-place restart plus new-connection start).
 pub const REFRESH_BUDGET: Duration = REFRESH_TIMEOUT.saturating_add(STREAM_START_BUDGET);
+/// The MTU every CDTunnel handshake asks for; a TCP/IPv6 header takes 60 bytes.
+pub(crate) const TUNNEL_MTU: u16 = 16000;
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(10);
 /// Above `ax.rs`'s 16 s `READ_BUDGET` and any caller deadline so a stalled AX
 /// read returns `DEVICE_TIMEOUT` cleanly before this poisons the session.
@@ -1598,6 +1600,7 @@ pub(crate) async fn tunnel(dev: &UsbmuxdDevice, pf: &PairingFile) -> Result<Conn
 async fn rsd(mut adapter: idevice::tcp::adapter::Adapter, port: u16) -> Result<Conn> {
     adapter.set_send_window(256 * 1024);
     adapter.set_mss(1400);
+    adapter.set_receive_mss(TUNNEL_MTU - 60);
     let mut tcp = adapter.to_async_handle();
     let s = tcp
         .connect(port)
